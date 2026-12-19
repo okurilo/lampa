@@ -20,8 +20,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: bash scripts/build-apk.sh
+      - name: Build and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$OWNER_KEY" ]]; then
+            umask 077
+            export KEYSTORE_FILE="$RUNNER_TEMP/clean-signing.jks"
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+            printf %s "$OWNER_KEY" | base64 --decode >"$KEYSTORE_FILE"
+            unset OWNER_KEY
+          fi
+          bash scripts/build-apk.sh
         env:
+          OWNER_KEY: ${{ github.event.repository.private && secrets.KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ github.event.repository.private && secrets.KEYSTORE_PASSWORD || '' }}
+          RELEASE_SIGN_KEY_ALIAS: ${{ github.event.repository.private && secrets.RELEASE_SIGN_KEY_ALIAS || '' }}
+          RELEASE_SIGN_KEY_PASSWORD: ${{ github.event.repository.private && secrets.RELEASE_SIGN_KEY_PASSWORD || '' }}
           ACCEPT_ANDROID_SDK_LICENSE: 'yes'
       - name: Private download
         if: github.event.repository.private
