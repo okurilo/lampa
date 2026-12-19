@@ -1,0 +1,46 @@
+name: Lampa Clean Update
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lampa-clean-update
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.repository == 'okurilo/lampa' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build with temporary signing identity
+        env:
+          ACCEPT_ANDROID_SDK_LICENSE: 'yes'
+        run: |
+          export CLEAN_CODE=$((300000000 + GITHUB_RUN_NUMBER))
+          bash scripts/build-apk.sh
+          (cd android && ./gradlew --stop)
+      - name: Sign update and check original certificate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: bash scripts/sign-update.sh
+      - name: Verify final APK
+        run: bash scripts/verify.sh
+      - name: Private download
+        if: github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lampa-Clean-MiBox
+          path: out/Lampa-Clean-MiBox.apk
+          if-no-files-found: error
+          retention-days: 7
