@@ -1,0 +1,691 @@
+diff --git a/gulpfile.js b/gulpfile.js
+index d8f0912..11851b2 100644
+--- a/gulpfile.js
++++ b/gulpfile.js
+@@ -1,9 +1,3 @@
+-/** Что-бы все не пропало! **/
+-process.on('uncaughtException', function (err) {
+-    console.log(err)
+-});
+-
+-
+ const { src, dest, series, parallel } = require('gulp');
+ 
+ var concat         = require('gulp-concat'),
+@@ -55,7 +49,7 @@ function merge(done) {
+         presets: ['@babel/preset-env']
+     }), commonjs(), nodeResolve(), worker()]
+ 
+-    rollup({
++    return rollup({
+         // Point to the entry file
+         input: srcFolder+"app.js",
+ 
+@@ -90,8 +84,6 @@ function merge(done) {
+       .pipe(replace(/return kIsNodeJS/g, "return false"))
+       // Where to send the output file
+       .pipe(dest(dstFolder));
+-      
+-    done();
+ }
+ 
+ function bubbleFile(name){
+@@ -100,7 +92,7 @@ function bubbleFile(name){
+         presets: ['@babel/preset-env']
+     }), commonjs(), nodeResolve()]
+ 
+-    rollup({
++    return rollup({
+         input: plgFolder+name,
+         plugins: plug,
+         output: {
+@@ -128,21 +120,21 @@ function getFileHash(path) {
+     return hashSum.digest('hex');
+ }
+ 
+-function plugins(done) {
+-    fs.readdirSync(plgFolder).filter(function (file) {
+-        return fs.statSync(plgFolder+'/'+file).isDirectory();
+-    }).forEach(folder => {
+-        bubbleFile(folder+'/'+folder+'.js')
+-
+-        plugin_sass(plgFolder+'/'+folder)
+-    });
+-      
+-    done();
++async function plugins(){
++    const finish = require('stream/promises').finished
++    for(const dir of fs.readdirSync(plgFolder)){
++        if(!fs.statSync(plgFolder+'/'+dir).isDirectory()) continue
++        for(const build of [()=>plugin_sass(plgFolder+'/'+dir), ()=>bubbleFile(dir+'/'+dir+'.js')]){
++            const stream = build()
++            stream.resume()
++            await finish(stream)
++        }
++    }
+ }
+ 
+ function plugin_sass(plugin_src){
+     return src(plugin_src+'/css/*.scss')
+-        .pipe(sass.sync().on('error', sass.logError)) // Преобразуем Sass в CSS посредством gulp-sass
++        .pipe(sass.sync()) // Преобразуем Sass в CSS посредством gulp-sass
+         .pipe(autoprefixer(['last 100 versions', '> 1%', 'ie 8', 'ie 7', 'ios 6', 'android 4'], { cascade: true })) // Создаем префиксы
+         .pipe(uglifycss({
+             "maxLineLen": 80,
+@@ -239,7 +231,7 @@ function index_github(){
+ 
+ /** Сверяем файлы **/
+ function sync_task(path){
+-    return src([pubFolder + '**/*'])
++    return src([pubFolder + '**/*', '!' + pubFolder + 'vender/vast/**'])
+         .pipe(newer(bulFolder+path))
+         .pipe(dest(bulFolder+path));
+ }
+@@ -311,10 +303,10 @@ function browser_sync(done) {
+ 
+ function sass_task(){
+     return src(srcFolder+'/sass/*.scss')
+-        .pipe(sass.sync().on('error', sass.logError)) // Преобразуем Sass в CSS посредством gulp-sass
++        .pipe(sass.sync()) // Преобразуем Sass в CSS посредством gulp-sass
+         .pipe(autoprefixer(['last 100 versions', '> 1%', 'ie 8', 'ie 7', 'ios 6', 'android 4'], { cascade: true })) // Создаем префиксы
+         .pipe(dest(pubFolder+'/css'))
+-        .pipe(browser.reload({stream: true}))
++
+ }
+ 
+ function uglify_task() {
+@@ -421,3 +413,5 @@ exports.default = parallel(watch, browser_sync);
+ exports.debug = series(enable_debug_mode, this.default)
+ exports.doc = series(sync_doc, buildDoc)
+ exports.write_manifest = series(write_manifest)
++
++exports.clean = series(merge, plugins, sass_task, lang_task, exports.pack_github)
+diff --git a/index/github/index.html b/index/github/index.html
+index 4fb1ed7..a122f53 100644
+--- a/index/github/index.html
++++ b/index/github/index.html
+@@ -1,5 +1,6 @@
+ <html lang="en">
+ <head>
++    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'">
+     <meta charset="UTF-8">
+     <meta http-equiv="X-UA-Compatible" content="IE=edge">
+     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+@@ -12,12 +13,6 @@
+     <meta property="og:image:type" content="image/png">
+     <meta property="og:image" content="og.png">
+ 
+-    <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+-    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png">
+-    <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png">
+-    <link rel="manifest" href="icons/site.webmanifest" crossorigin="use-credentials">
+-    <link rel="mask-icon" href="icons/safari-pinned-tab.svg" color="#5bbad5">
+-    <link rel="shortcut icon" href="icons/favicon.ico">
+     <meta name="msapplication-TileColor" content="#1d1f20">
+     <meta name="msapplication-config" content="icons/browserconfig.xml">
+     <meta name="theme-color" content="#1d1f20">
+@@ -32,6 +27,7 @@
+ <body style="background: #1d1f20;">
+     <script>
+         window.youtube_lazy_load = true
++        if (!localStorage.getItem("language")) localStorage.setItem("language","ru")
+     </script>
+ 
+     <div class="welcome"></div>
+@@ -52,116 +48,6 @@
+     <script src="./vender/navigator/navigator.js"></script>
+     <script src="./vender/keypad/keypad.js"></script>
+ 
+-    <script>
+-        var lampa_url     = '';
+-        var cache_version = Math.floor((new Date()).getTime() / 9e5); // Новое значение каждые 15 минут
+-            
+-        function urlJoin(base, add) {
+-            if (base.charAt(base.length - 1) !== '/') {
+-                base += '/'
+-            }
+-
+-            return base + add
+-        }
+-
+-        function putScript(scripts, onload, onerror){
+-            var add = function(src){
+-                console.log('Loader', 'try-load-script', src)
+-
+-                var trys = 0
+-
+-                var sreateScript = function(){
+-                    var script = document.createElement('script')
+-
+-                    script.type = 'text/javascript'
+-
+-                    script.onload = script.onreadystatechange = function(e) {
+-                        console.log('Loader', 'Script loaded', e)
+-
+-                        if (!!onload) onload()
+-                    };
+-
+-                    script.onerror = function(){
+-                        trys++
+-
+-                        console.log('Loader', 'error-load-script', src)
+-
+-                        if(trys < 3){
+-                            sreateScript()
+-                        } else if (!!onerror) {
+-                            onerror()
+-                        } else{
+-                            $('.no-network').removeClass('hide')
+-
+-                            $('.no-network__file').text(window.location.href + '/' + src)
+-                        }
+-                    }
+-
+-                    script.src = src
+-
+-                    document.getElementsByTagName('body')[0].appendChild(script)
+-                }
+-
+-                sreateScript()
+-            }
+-
+-            add(scripts)
+-        }
+-
+-        function loadCurrentLampa() {
+-            putScript('app.min.js?v=' + cache_version, function () {})
+-        }
+-
+-        function loadLocalLampa(){
+-            if(lampa_url !== '') window.local_lampa = true
+-
+-            loadCurrentLampa()
+-        }
+-
+-        if (typeof AndroidJS !== "undefined"
+-            && !!AndroidJS.getLampaURL
+-            && /^https?:\/\//i.test(AndroidJS.getLampaURL())
+-            && !/^https?:\/\//i.test(location.href)
+-        ) {
+-            lampa_url = urlJoin(AndroidJS.getLampaURL(),'')
+-        }
+-
+-        if (lampa_url !== '') {
+-            putScript(
+-                urlJoin(lampa_url, 'lampainit.js?v=' + cache_version),
+-                false,
+-                function(){}
+-            )
+-
+-            putScript(
+-                urlJoin(lampa_url, 'app.min.js?v=' + cache_version),
+-                function () {
+-                    var css = urlJoin(lampa_url, 'css/app.css?v=' + cache_version)
+-
+-                    $('head').append('<link rel="stylesheet" href="' + css + '">')
+-                },
+-                function () {
+-                    putScript(
+-                        urlJoin(lampa_url, 'lampa-main/app.min.js?v=' + cache_version),
+-                        function () {
+-                            var css = urlJoin(lampa_url, 'lampa-main/css/app.css?v=' + cache_version)
+-
+-                            $('head').append('<link rel="stylesheet" href="' + css + '">')
+-
+-                            putScript(
+-                                urlJoin(lampa_url, 'lampainit.js?v=' + cache_version),
+-                                false,
+-                                function(){}
+-                            )
+-                        },
+-                        loadLocalLampa
+-                    )
+-                }
+-            )
+-        }
+-        else{
+-            loadCurrentLampa()
+-        }
+-    </script>
++    <script src="app.min.js"></script>
+ </body>
+-</html>
+\ No newline at end of file
++</html>
+diff --git a/index/github/plugins_black_list.json b/index/github/plugins_black_list.json
+new file mode 100644
+index 0000000..fe51488
+--- /dev/null
++++ b/index/github/plugins_black_list.json
+@@ -0,0 +1 @@
++[]
+diff --git a/src/app.js b/src/app.js
+index 572e387..8f146ec 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,3 +1,4 @@
++window.LAMPA_CLEAN = "Clean a5dec775fc67"
+ import 'regenerator-runtime/runtime'
+ import Define from './utils/define/define'
+ import PromisePolyfill from './utils/define/promise'
+@@ -77,7 +78,6 @@ import Developer from './interaction/developer'
+ import DeviceInput from './interaction/device_input'
+ import AppWorker from './utils/worker'
+ import Theme from './core/theme'
+-import AdManager from './interaction/advert/manager'
+ import DB from './utils/db'
+ import NavigationBar from './interaction/navigation_bar'
+ import Endless from './interaction/endless'
+@@ -90,7 +90,6 @@ import Speedtest from './interaction/speedtest'
+ import VPN from './core/vpn'
+ import Processing from './interaction/processing'
+ import ParentalControl from './interaction/parental_control'
+-import Personal from './core/personal'
+ import Sound from './core/sound'
+ import Iptv from './core/iptv'
+ import Bell from './interaction/bell'
+@@ -526,8 +525,6 @@ function startApp(){
+     Mirrors.init()
+     LoadingProgress.status('Mirrors init')
+ 
+-    Personal.init()
+-    LoadingProgress.status('Personal init')
+ 
+     Head.init()
+     LoadingProgress.status('Head init')
+@@ -601,8 +598,6 @@ function startApp(){
+     Theme.init()
+     LoadingProgress.status('Theme init')
+ 
+-    AdManager.init()
+-    LoadingProgress.status('AdManager init')
+ 
+     NavigationBar.init()
+     LoadingProgress.status('NavigationBar init')
+diff --git a/src/core/manifest.js b/src/core/manifest.js
+index 68fdfec..0b83f29 100644
+--- a/src/core/manifest.js
++++ b/src/core/manifest.js
+@@ -4,7 +4,6 @@ let object = {
+     css_version: '3.5.3',
+     app_version: '3.5.3',
+     cub_site: 'cub.best',
+-    apk_link_download: 'https://github.com/lampa-app/LAMPA/releases/download/v1.12.3/app-lite-release.apk'
+ }
+ 
+ let plugins = []
+diff --git a/src/core/platform.js b/src/core/platform.js
+index f3b2dff..b9763aa 100644
+--- a/src/core/platform.js
++++ b/src/core/platform.js
+@@ -202,7 +202,7 @@ function screen(need){
+ function install(what){
+     if($('.modal').length) Modal.close()
+ 
+-    if(what == 'apk'){
++    if(what == 'apk' && Manifest.apk_link_download){
+         let html = Template.js('account_none')
+ 
+         if(tv()){
+diff --git a/src/core/plugins.js b/src/core/plugins.js
+index 1ec24e3..37bff59 100644
+--- a/src/core/plugins.js
++++ b/src/core/plugins.js
+@@ -243,7 +243,6 @@ function task(call){
+         Account.Api.plugins((plugins)=>{
+             let puts = window.lampa_settings.plugins_use ? plugins.filter(plugin=>plugin.status).map(plugin=>plugin.url).concat(Storage.get('plugins','[]').filter(plugin=>plugin.status).map(plugin=>plugin.url)) : []
+ 
+-            puts.push('./plugins/modification.js')
+ 
+             puts = puts.filter((element, index) => {
+                 return puts.indexOf(element) === index
+diff --git a/src/interaction/advert/preroll.js b/src/interaction/advert/preroll.js
+index 0e3cc48..bfc8342 100644
+--- a/src/interaction/advert/preroll.js
++++ b/src/interaction/advert/preroll.js
+@@ -1,221 +1,5 @@
+-import Lang from '../../core/lang'
+-import VPN from '../../core/vpn'
+-import Controller from '../../core/controller'
+-import Vast2 from './preroll/v2'
+-import Vast3 from './preroll/v3'
+-import Platform from '../../core/platform'
+-import Background from '../background'
+-import VastManager from './vast_manager'
+-import IMA from './ima'
+-import Metric from '../../services/metric'
+-import Account from '../../core/account/account'
+-import Personal from '../../core/personal'
+-
+-let running     = 0
+-let player_data = {}
+-let prerolls_played = []
+-
+-let Manager = new VastManager({
+-    api: 'preroll',
+-    cooling: 1000 * 60 * 5
+-})
+-
+-function init(){
+-    Manager.init()
+-}
+-
+-/**
+- * Показать преролл
+- * @param {Object} preroll - данные для показа рекламы
+- * @param {Number} num - номер показа рекламы (для повторов)
+- * @param {Function} started - вызывается при запуске рекламы
+- * @param {Function} ended - вызывается при окончании рекламы
+- * @return {void}
+- */
+-function video(preroll, num, started, ended){
+-    console.log('Ad', 'preroll launch')
+-
+-    let advert = preroll.vast_api == 3 ? new Vast3(preroll) : new Vast2(preroll)
+-    let next   = (mark) => {
+-        let any = getAnyPreroll()
+-
+-        mark && Manager.markCooling()
+-
+-        any ? video(any, num + 1, started, ended) : ended()
+-    }
+-
+-    advert.listener.follow('launch', started)
+-
+-    advert.listener.follow('ended', ()=>{
+-        num < 2 ? next() : ended()
+-    })
+-
+-    advert.listener.follow('error', ()=>{
+-        Date.now() - running < 15000 && num < 4 ? next() : ended()
+-    })
+-}
+-
+-/**
+- * Показать заставку (реклама)
+- * @param {Object} preroll - данные для показа рекламы
+- * @param {Function} call - вызывается при окончании рекламы
+- * @return {void}
+- */
+-function launch(preroll, call){
+-    let enabled = Controller.enabled().name
+-
+-    Background.theme('#454545')
+-
+-    let html = $(`
+-        <div class="ad-preroll">
+-            <div class="ad-preroll__bg"></div>
+-            <div class="ad-preroll__text">${Lang.translate('ad')}</div>
+-            <div class="ad-preroll__over"></div>
+-        </div>
+-    `)
+-
+-    $('body').append(html)
+-
+-    setTimeout(()=>{
+-        html.find('.ad-preroll__bg').addClass('animate')
+-
+-        setTimeout(()=>{
+-            html.find('.ad-preroll__text').addClass('animate')
+-        },500)
+-    },100)
+-
+-    setTimeout(()=>{
+-        html.find('.ad-preroll__over').addClass('animate')
+-
+-        setTimeout(()=>{
+-            Controller.toggle(enabled)
+-
+-            Background.theme('black')
+-
+-            video(preroll, 1, ()=>{}, ()=>{
+-                html.remove()
+-
+-                Background.theme('reset')
+-
+-                Controller.toggle(enabled)
+-
+-                call()
+-            })
+-        },300)
+-    },3500)
+-
+-    Controller.add('ad_preroll',{
+-        toggle: ()=>{
+-            Controller.clear()
+-        },
+-        enter: ()=>{},
+-        back: ()=>{}
+-    })
+-
+-    Controller.toggle('ad_preroll')
++function show(data, call) {
++    return call()
+ }
+ 
+-/**
+- * Получить данные для плагина
+- * @param {Object} data - данные плеера
+- * @return {Object|Boolean} данные для плагина или false, если не показывать
+- */
+-function getVastPlugin(data){
+-    let show = true
+-
+-    if(data.vast_region && typeof data.vast_region == 'string' && data.vast_region.split(',').indexOf(data.ad_region) == -1) show = false
+-    if(data.vast_platform && typeof data.vast_platform == 'string' && data.vast_platform.split(',').indexOf(Platform.get()) == -1) show = false
+-    if(data.vast_screen && typeof data.vast_screen == 'string' && data.vast_screen.split(',').indexOf(Platform.screen('tv') ? 'tv' : 'mobile') == -1) show = false
+-
+-    if(data.vast_url && typeof data.vast_url == 'string' && show) return {
+-        url: data.vast_url,
+-        name: 'plugin',
+-        msg: data.vast_msg || Lang.translate('ad_plugin')
+-    }
+-
+-    return false
+-}
+-
+-/**
+- * Получить данные для показа рекламы (преролл или плагин)
+- * @param {Boolean} first_run - первый запуск (для сброса кулинга)
+- * @return {Object|Boolean} данные для показа рекламы или false, если не показывать
+- */
+-function getAnyPreroll(first_run = false){
+-    let manager = Manager.get(first_run)
+-    let plugin  = getVastPlugin(player_data)
+-
+-    let any = Manager.coolingReady() ? manager || plugin : false
+-
+-    if(any){
+-        if(prerolls_played.indexOf(any.url) == -1) prerolls_played.push(any.url)
+-        else any = false
+-    } 
+-
+-    return any
+-}
+-
+-/**
+- * Показать рекламу (преролл или плагин)
+- * @param {Object} data - данные плеера
+- * @param {Function} call - вызывается при окончании рекламы
+- * @return {void}
+- */
+-function show(data, call){
+-    player_data = data
+-
+-    prerolls_played = []
+-
+-    // Пометить регион для таргетинга рекламы
+-    player_data.ad_region = VPN.code()
+-
+-    // Не показывать рекламу для iptv/torrent/youtube/continue
+-    let type = IMA.getMediaType(data)
+-    let whoi = Account.hasPremium() ? 'premium' : Personal.confirm() ? 'personal' : 'none'
+-
+-    Metric.counter('ad_preroll_start', VPN.code(), whoi, type.any ? 'skip' : 'show')
+-
+-    if(type.any){
+-        console.log('Ad', 'preroll skipped, no vast api or iptv/torrent/youtube/continue', type)
+-
+-        return call()
+-    }
+-
+-    // Бывает что плеер по несколько раз запускается, 
+-    // проверяем чтобы реклама не запускалась несколько раз подряд
+-    if(running) return console.log('Ad', 'preroll skipped, already running')
+-    
+-    // Помечаем время запуска рекламы
+-    running = Date.now()
+-
+-    let ended = ()=>{
+-        running = 0
+-
+-        console.log('Ad', 'preroll ended')
+-
+-        call()
+-    }
+-
+-    // Получаем данные для показа рекламы (преролл или плагин)
+-    let preroll = getAnyPreroll(true)
+-    let canshow = IMA.canShow(data)
+-
+-    Metric.counter('ad_preroll_show', VPN.code(), preroll ? 'ready' : 'none', canshow ? 'ready' : 'none')
+-    Metric.counter('ad_preroll_colling', VPN.code(), Manager.coolingReady() ? 'ready' : 'cooling')
+-
+-    if(preroll && canshow){
+-        // Загружаем SDK для выбранного преролла, чтобы он был готов к показу
+-        IMA.loadSDK(preroll.vast_api).catch(()=>{
+-            console.log('Ad', 'IMA SDK load error', preroll.vast_api)
+-        })
+-
+-        launch(preroll, ended)
+-    }
+-    else ended()
+-}
+-
+-
+-export default {
+-    init,
+-    show
+-}
+\ No newline at end of file
++export default { show }
+diff --git a/src/interaction/player.js b/src/interaction/player.js
+index e4dc0b0..0f63b17 100644
+--- a/src/interaction/player.js
++++ b/src/interaction/player.js
+@@ -877,8 +877,7 @@ function iptv(data){
+         }
+ 
+         start(data, 'iptv', ()=>{
+-            if(data.vast_url) Preroll.show(data,launch)
+-            else launch()
++            Preroll.show(data,launch)
+         })
+     })
+ }
+diff --git a/src/interaction/player/segments.js b/src/interaction/player/segments.js
+index 3151665..2c0ebd5 100644
+--- a/src/interaction/player/segments.js
++++ b/src/interaction/player/segments.js
+@@ -353,6 +353,8 @@ function adjust(duration){
+ }
+ 
+ function get(time){
++    let ad = segments.ad.find(s => !s.skiped && s.start <= time && time < s.end)
++    if(ad) return {type: 'ad', segment: ad}
+     let skip = scanSkip(time, skip_preview_lead, false)
+ 
+     return skip || false
+diff --git a/src/interaction/player/video.js b/src/interaction/player/video.js
+index 352359c..ee8c986 100644
+--- a/src/interaction/player/video.js
++++ b/src/interaction/player/video.js
+@@ -135,7 +135,7 @@ function init(){
+     })
+ 
+     Segments.listener.follow('skip', (e) => {
+-        if(Storage.get('player_segments_' + e.type, 'auto') == 'auto'){
++        if(e.type == 'ad' || Storage.get('player_segments_' + e.type, 'auto') == 'auto'){
+             video.currentTime = Math.min(video.duration, e.segment.end)
+ 
+             Achievements.event('skip')
+diff --git a/src/interaction/template.js b/src/interaction/template.js
+index 2d694ff..c2b6c55 100644
+--- a/src/interaction/template.js
++++ b/src/interaction/template.js
+@@ -129,7 +129,6 @@ import feed_head from '../templates/feed/head'
+ import feed_episode from '../templates/feed/episode'
+ import register from '../templates/register'
+ import speedtest from '../templates/speedtest'
+-import ad_video_block from '../templates/ad/video'
+ import discuss_rules from '../templates/discuss_rules'
+ import bookmarks_folder from '../templates/bookmarks_folder'
+ import ai_search_animation from '../templates/ai/search_animation'
+@@ -272,7 +271,6 @@ let templates = {
+     season_episode,
+     season_episode_rate,
+     season_info,
+-    ad_video_block,
+     discuss_rules,
+     bookmarks_folder,
+     ai_search_animation,
+diff --git a/src/services/libs.js b/src/services/libs.js
+index b8a1406..c67ebc6 100644
+--- a/src/services/libs.js
++++ b/src/services/libs.js
+@@ -19,17 +19,6 @@ function init(){
+     //     include.push(Utils.protocol() + 'youtube.com/iframe_api')
+     // }
+ 
+-    // Плагины различные
+-    if(!window.lampa_settings.iptv && window.lampa_settings.services){
+-        include.push(Utils.protocol() + Manifest.cub_domain + '/plugin/sport')
+-        include.push(Utils.protocol() + Manifest.cub_domain + '/plugin/tsarea')
+-    }
+-
+-    // Плагин Shots
+-    if(window.location.hostname !== 'localhost' && !window.lampa_settings.iptv) include.push(Utils.protocol() + Manifest.cub_domain + '/plugin/shots')
+-
+-    // Плагин Engineer для отладки и тестирования
+-    if(window.location.hostname !== 'localhost') include.push(Utils.protocol() + Manifest.cub_domain + '/plugin/engineer')
+ 
+     Utils.putScriptOfMirrors(include,()=>{})
+ }
+diff --git a/src/services/metric.js b/src/services/metric.js
+index 43fd938..fc1a201 100644
+--- a/src/services/metric.js
++++ b/src/services/metric.js
+@@ -10,10 +10,8 @@ function init(){
+     let date  = today.toISOString().split('T')[0]
+ 
+     if(Storage.get('metric_date') !== date){
+-        if(Storage.get('metric_adview', 0) > 0) histogram('adview', Storage.get('metric_adview', 0))
+         
+         Storage.set('metric_date', date)
+-        Storage.set('metric_adview', 0)
+     }
+ 
+     if(!Storage.get('metric_uid', '')) Storage.set('metric_uid', Utils.uid())
+@@ -30,9 +28,6 @@ function init(){
+         if(!data.iptv){
+             counter('player_start', Platform.get(), data.stat_from, data.torrent_hash ? 'torrent' : data.youtube ? 'youtube' : data.continue_play ? 'continue' : 'online')
+ 
+-            if(data.vast_url){
+-                counter('player_vast_url', Storage.get('activity', '{}').component || 'none', data.continue_play ? 'continue' : 'start')
+-            } 
+         }
+     }
+ 
+diff --git a/src/templates/about.js b/src/templates/about.js
+index aa0ae21..73df2c6 100644
+--- a/src/templates/about.js
++++ b/src/templates/about.js
+@@ -31,7 +31,7 @@ let html = `<div class="about">
+ 
+             <div>
+                 <small>Builded</small><br>
+-                <span>{__APP_BUILD__}</span>
++                <span>Clean a5dec775fc67 · {__APP_BUILD__}</span>
+             </div>
+         </div>
+     </div>

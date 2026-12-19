@@ -1,0 +1,942 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 48847ef..1407600 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -55,13 +55,13 @@ android {
+     //noinspection GradleDependency
+     compileSdk 34
+     defaultConfig {
+-        applicationId "top.rootu.lampa"
+-        minSdkVersion 16
++        applicationId "io.github.okurilo.lampaclean"
++        minSdkVersion 21
+         //noinspection ExpiredTargetSdkVersion
+         targetSdkVersion 28
+-        versionCode getVersionCode()
+-        versionName getVersionName()
+-        buildConfigField "String", "REPO_ID", "\"${getRepoId()}\""
++        versionCode = (System.getenv("CLEAN_CODE") ?: "10001").toInteger()
++        versionName "3.5.3-clean.$versionCode"
++        buildConfigField "String", "REPO_ID", "\"okurilo/lampa\""
+         multiDexEnabled = true // required when setting minSdkVersion to 20 or lower
+         // Use SupportLibrary for vectors
+         vectorDrawables.useSupportLibrary = true
+@@ -124,7 +124,7 @@ android {
+ 
+     productFlavors {
+         lite {
+-            buildConfigField "boolean", "enableUpdate", "true"
++            buildConfigField "boolean", "enableUpdate", "false"
+             buildConfigField "String", "defaultAppUrl", "\"\""
+         }
+         full {
+@@ -208,9 +208,6 @@ dependencies {
+     implementation 'com.google.code.gson:gson:2.9.1'
+     def lottieVersion = '6.7.1' // lottie loaders
+     implementation "com.airbnb.android:lottie:$lottieVersion"
+-    // Google Advertising ID (GAID) for VAST IFA; adds com.google.android.gms.permission.AD_ID
+-    //noinspection GradleDependency 18.3 requires api 23
+-    implementation 'com.google.android.gms:play-services-ads-identifier:18.0.1'
+     implementation 'info.guardianproject.netcipher:netcipher:2.1.0' // SSL / TLS
+     implementation 'junit:junit:4.13.2' // For Crosswalk compatibility
+     //noinspection GradleDependency 2.5.x last api16 compatible
+@@ -221,4 +218,16 @@ dependencies {
+     liteApi fileTree(dir: 'libs', include: ['xwalk_shared_library-23.53.589.4.aar'])
+     ruStoreApi fileTree(dir: 'libs', include: ['xwalk_shared_library-23.53.589.4.aar'])
+     fullApi fileTree(dir: 'libs', include: ['xwalk_core_library-23.53.589.4.aar'])
+-}
+\ No newline at end of file
++}
++def cleanAssets = tasks.register("cleanWebAssets", Sync) {
++    from("../../frontend/build/github/lampa") {
++        into "lampa"
++        exclude "Dockerfile", "*.md"
++    }
++    into "$buildDir/generated/cleanAssets"
++    doFirst { assert file("../../frontend/build/github/lampa/app.min.js").isFile() }
++}
++android.sourceSets.lite.assets.srcDir(cleanAssets)
++tasks.configureEach {
++    if ((name.startsWith("mergeLite") && name.endsWith("Assets")) || name == "lintVitalAnalyzeLiteRelease") dependsOn(cleanAssets)
++}
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 45d9fbb..25d403d 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -15,7 +15,6 @@
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /> <!-- Android 8.0 updater fix -->
+     <uses-permission
+         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+         tools:ignore="ScopedStorage" />
+@@ -72,14 +71,14 @@
+     <application
+         android:name=".App"
+         android:allowBackup="true"
+-        android:banner="@drawable/lampa_banner"
++        android:banner="@drawable/clean_banner"
+         android:hardwareAccelerated="true"
+-        android:icon="@drawable/lampa_icon"
++        android:icon="@drawable/clean_icon"
+         android:label="@string/app_name"
+         android:largeHeap="true"
+         android:networkSecurityConfig="@xml/network_security_config"
+         android:requestLegacyExternalStorage="true"
+-        android:roundIcon="@drawable/lampa_icon"
++        android:roundIcon="@drawable/clean_icon"
+         android:screenOrientation="userLandscape"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.LAMPA"
+diff --git a/app/src/main/java/top/rootu/lampa/AndroidJS.kt b/app/src/main/java/top/rootu/lampa/AndroidJS.kt
+index c717089..9e52fe3 100644
+--- a/app/src/main/java/top/rootu/lampa/AndroidJS.kt
++++ b/app/src/main/java/top/rootu/lampa/AndroidJS.kt
+@@ -23,7 +23,6 @@ import top.rootu.lampa.channels.PluginChannels
+ import top.rootu.lampa.channels.LampaChannels.updateChanByName
+ import top.rootu.lampa.channels.WatchNext.updateWatchNext
+ import top.rootu.lampa.content.LampaProvider
+-import top.rootu.lampa.helpers.AdId
+ import top.rootu.lampa.helpers.Helpers.debugLog
+ import top.rootu.lampa.helpers.Helpers.filterValidCubBookmarks
+ import top.rootu.lampa.helpers.Helpers.isTvContentProviderAvailable
+@@ -216,7 +215,7 @@ class AndroidJS(private val mainActivity: MainActivity, private val browser: Bro
+      */
+     @JavascriptInterface
+     @org.xwalk.core.JavascriptInterface
+-    fun getAdvertisingId(): String = AdId.gaid
++    fun getAdvertisingId(): String = ""
+ 
+     @JavascriptInterface
+     @org.xwalk.core.JavascriptInterface
+diff --git a/app/src/main/java/top/rootu/lampa/App.kt b/app/src/main/java/top/rootu/lampa/App.kt
+index c251923..095f1c3 100644
+--- a/app/src/main/java/top/rootu/lampa/App.kt
++++ b/app/src/main/java/top/rootu/lampa/App.kt
+@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+-import top.rootu.lampa.helpers.AdId
+ import top.rootu.lampa.helpers.Helpers.isConnected
+ import top.rootu.lampa.helpers.Prefs.appLang
+ import top.rootu.lampa.helpers.Updater
+@@ -122,8 +121,6 @@ class App : MultiDexApplication() {
+             TMDB.initGenres()
+         }
+ 
+-        // Google Advertising ID for VAST IFA (blocking call - background only)
+-        Thread { AdId.load(this) }.start()
+ 
+     }
+ 
+diff --git a/app/src/main/java/top/rootu/lampa/MainActivity.kt b/app/src/main/java/top/rootu/lampa/MainActivity.kt
+index 0b6c639..20bcdf7 100644
+--- a/app/src/main/java/top/rootu/lampa/MainActivity.kt
++++ b/app/src/main/java/top/rootu/lampa/MainActivity.kt
+@@ -518,50 +518,14 @@ class MainActivity : BaseActivity(),
+     }
+ 
+     private fun setupBrowser() {
+-        SELECTED_BROWSER = appBrowser
+-        if (!Helpers.isWebViewAvailable(this)
+-            || (SELECTED_BROWSER.isNullOrEmpty() && VERSION.SDK_INT < Build.VERSION_CODES.KITKAT)
+-        ) {
+-            SELECTED_BROWSER = "XWalk"
+-        }
+-        val wvvMajorVersion: Double = try {
+-            Helpers.getWebViewVersion(this).substringBefore(".").toDouble()
+-        } catch (_: NumberFormatException) {
+-            0.0
+-        }
+-        // Use WebView on RuStore builds and modern Androids by default
+-        if (Helpers.isWebViewAvailable(this)
+-            && SELECTED_BROWSER.isNullOrEmpty()
+-            && (BuildConfig.FLAVOR == "ruStore" || wvvMajorVersion > 53.589)
+-        ) {
+-            SELECTED_BROWSER = "SysView"
+-        }
+-        when (SELECTED_BROWSER) {
+-            "XWalk" -> {
+-                // Must call initAsync() before anything that involves the embedding
+-                // API, including invoking setContentView() with the layout which
+-                // holds the XWalkView object.
+-                mXWalkInitializer = XWalkInitializer(this, this)
+-                mXWalkInitializer?.initAsync()
+-                // Until onXWalkInitCompleted() is invoked, you should do nothing with the
+-                // embedding API except the following:
+-                // 1. Instantiate the XWalkView object
+-                // 2. Call XWalkPreferences.setValue()
+-                // 3. Call mXWalkView.setXXClient(), e.g., setUIClient
+-                // 4. Call mXWalkView.setXXListener(), e.g., setDownloadListener
+-                // 5. Call mXWalkView.addJavascriptInterface()
+-                XWalkPreferences.setValue(XWalkPreferences.REMOTE_DEBUGGING, true)
+-                XWalkPreferences.setValue(XWalkPreferences.ENABLE_JAVASCRIPT, true)
+-            }
+-
+-            "SysView" -> {
+-                useSystemWebView()
+-            }
+-
+-            else -> {
+-                setContentView(R.layout.activity_empty)
+-                showBrowserInputDialog()
+-            }
++        SELECTED_BROWSER = "SysView"
++        try {
++            check(Helpers.isWebViewAvailable(this))
++            useSystemWebView()
++        } catch (e: RuntimeException) {
++            android.widget.Toast.makeText(this, "Установите или обновите Android System WebView", android.widget.Toast.LENGTH_LONG).show()
++            finish()
++            return
+         }
+         // https://developer.android.com/develop/background-work/background-tasks/scheduling/wakelock
+         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+@@ -1534,16 +1498,6 @@ class MainActivity : BaseActivity(),
+                 action = "updateOrClose",
+                 icon = if (isAndroidTV) R.drawable.round_refresh_24 else R.drawable.round_close_24
+             ),
+-            MenuItem(
+-                title = getString(R.string.change_url_title),
+-                action = "showUrlInputDialog",
+-                icon = R.drawable.round_link_24
+-            ),
+-            MenuItem(
+-                title = getString(R.string.change_engine),
+-                action = "showBrowserInputDialog",
+-                icon = R.drawable.round_explorer_24
+-            ),
+             MenuItem(
+                 title = getString(R.string.backup_restore_title),
+                 action = "showBackupDialog",
+@@ -1751,316 +1705,10 @@ class MainActivity : BaseActivity(),
+         }
+     }
+ 
+-    private fun showBrowserInputDialog() {
+-
+-        val xWalkVersion = "53.589.4"
+-        var selectedIndex = 0
+-
+-        // Determine available browser options
+-        val (menuItemsTitles, menuItemsActions, menuIcons) =
+-            if (Helpers.isWebViewAvailable(this)) {
+-                val webViewVersion = Helpers.getWebViewVersion(this)
+-                val webViewMajorVersion = try {
+-                    webViewVersion.substringBefore(".").toDouble()
+-                } catch (_: NumberFormatException) {
+-                    0.0
+-                }
+-
+-                val isCrosswalkActive = SELECTED_BROWSER == "XWalk"
+-
+-                val crosswalkTitle = if (isCrosswalkActive) {
+-                    "${getString(R.string.engine_crosswalk)} - ${getString(R.string.engine_active)} $xWalkVersion"
+-                } else {
+-                    if (webViewMajorVersion > 53.589) "${getString(R.string.engine_crosswalk_obsolete)} $xWalkVersion"
+-                    else "${getString(R.string.engine_crosswalk)} $xWalkVersion"
+-                }
+-
+-                val webkitTitle = if (isCrosswalkActive) {
+-                    "${getString(R.string.engine_webkit)} $webViewVersion"
+-                } else {
+-                    "${getString(R.string.engine_webkit)} - ${getString(R.string.engine_active)} $webViewVersion"
+-                }
+-
+-                val titles = listOf(crosswalkTitle, webkitTitle)
+-                val actions = listOf("XWalk", "SysView")
+-                val icons = listOf(R.drawable.round_explorer_24, R.drawable.round_explorer_24)
+-                selectedIndex = if (isCrosswalkActive) 0 else 1
+-
+-                Triple(titles, actions, icons)
+-            } else { // No WebView
+-                val crosswalkTitle = if (SELECTED_BROWSER == "XWalk") {
+-                    "${getString(R.string.engine_crosswalk)} - ${getString(R.string.engine_active)} $xWalkVersion"
+-                } else {
+-                    "${getString(R.string.engine_crosswalk)} $xWalkVersion"
+-                }
+-
+-                val titles = listOf(crosswalkTitle)
+-                val actions = listOf("XWalk")
+-                val icons = listOf(R.drawable.round_explorer_24)
+-
+-                Triple(titles, actions, icons)
+-            }
+-
+-        // Set up the adapter
+-        val adapter = ImgArrayAdapter(this, menuItemsTitles, menuIcons)
+-
+-        // Configure the dialog
+-        val dialog = AlertDialog.Builder(this).apply {
+-            setTitle(getString(R.string.change_engine_title))
+-            setAdapter(adapter) { dialog, which ->
+-                dialog.dismiss()
+-                if (menuItemsActions[which] != SELECTED_BROWSER) {
+-                    appBrowser = menuItemsActions[which]
+-                    this@MainActivity.recreate()
+-                }
+-            }
+-        }.create()
+-        // Show the dialog
+-        showFullScreenDialog(dialog)
+-        // Set active row
+-        adapter.setSelectedItem(selectedIndex)
+-    }
++    private fun showBrowserInputDialog() = Unit
+ 
+     fun showUrlInputDialog(msg: String = "") {
+-        val mainActivity = this
+-        urlAdapter = UrlAdapter(mainActivity)
+-        val inputManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+-
+-        @SuppressLint("InflateParams")
+-        // Inflate the dialog view
+-        val view = layoutInflater.inflate(R.layout.dialog_input_url, null, false)
+-        val tilt = view.findViewById<TextInputLayout>(R.id.tiltLampaUrl)
+-        val input = view.findViewById<AutoCompleteTV>(R.id.etLampaUrl)
+-
+-        // Build the dialog
+-        val builder = AlertDialog.Builder(mainActivity).apply {
+-            setTitle(R.string.input_url_title)
+-            setView(view)
+-            setPositiveButton(R.string.save) { _, _ -> handleSaveButtonClick(input) }
+-            setNegativeButton(R.string.cancel) { di, _ -> handleCancelButtonClick(di) }
+-            setNeutralButton(R.string.migrate) { _, _ -> } // Override later
+-        }
+-
+-        // Show the dialog
+-        val dialog = builder.create()
+-            .apply {
+-                window?.apply {
+-                    // top position (no keyboard overlap)
+-                    attributes = attributes.apply {
+-                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+-                        verticalMargin = 0.1F
+-                    }
+-                    // Automatically show the keyboard
+-                    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+-                }
+-            }
+-
+-        showFullScreenDialog(dialog)
+-
+-        // Set up the input field
+-        setupInputField(input, tilt, msg, dialog, inputManager)
+-
+-        // Set up the migrate button
+-        dialog.getButton(BUTTON_NEUTRAL).setOnClickListener {
+-            handleMigrateButtonClick(dialog)
+-        }
+-    }
+-
+-    // Helper function to set up the input field
+-    private fun setupInputField(
+-        input: AutoCompleteTV?,
+-        tilt: TextInputLayout?,
+-        msg: String,
+-        dialog: AlertDialog?,
+-        inputManager: InputMethodManager
+-    ) {
+-        input?.apply {
+-            setText(LAMPA_URL.ifEmpty { "http://lampa.mx" })
+-            if (msg.isNotEmpty()) {
+-                tilt?.isErrorEnabled = true
+-                tilt?.error = msg
+-            }
+-            setAdapter(urlAdapter)
+-            // Handle popup and overlayed buttons visibility
+-            onPopupVisibilityChanged = { isOverlay ->
+-                try {
+-                    dialog?.apply {
+-                        if (isOverlay) {
+-                            getButton(BUTTON_NEUTRAL)?.visibility = View.INVISIBLE
+-                            getButton(BUTTON_NEGATIVE)?.visibility = View.INVISIBLE
+-                        } else {
+-                            getButton(BUTTON_NEUTRAL)?.visibility = View.VISIBLE
+-                            getButton(BUTTON_NEGATIVE)?.visibility = View.VISIBLE
+-                        }
+-                    }
+-                } catch (_: Exception) {
+-                }
+-            }
+-            // Common setup for all API levels
+-            setOnItemClickListener { _, _, _, _ ->
+-                try {
+-                    dialog?.getButton(BUTTON_POSITIVE)?.requestFocus()
+-                } catch (_: Exception) {
+-                }
+-            }
+-
+-            setOnKeyListener { view, keyCode, event ->
+-                try {
+-                    when {
+-                        // Handle ENTER key
+-                        keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_UP -> {
+-                            if (isPopupShowing) {
+-                                dismissDropDown()
+-                            }
+-                            if (isAmazonDev)
+-                                inputManager.showSoftInput(this, 0)
+-                            else
+-                                inputManager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+-                            true
+-                        }
+-                        // Handle BACK key
+-                        keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP -> {
+-                            if (!isPopupShowing) {
+-                                showDropDown()
+-                            }
+-                            inputManager.hideSoftInputFromWindow(view.windowToken, 0)
+-                            true
+-                        }
+-                        // For other keys or action phases
+-                        else -> false
+-                    }
+-                } catch (_: Exception) {
+-                    false
+-                }
+-            }
+-
+-            setOnEditorActionListener { _, actionId, _ ->
+-                try {
+-                    when (actionId) {
+-                        EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_DONE -> {
+-                            inputManager.hideSoftInputFromWindow(windowToken, 0)
+-                            dialog?.getButton(BUTTON_POSITIVE)?.requestFocus()
+-                            true
+-                        }
+-
+-                        else -> false
+-                    }
+-                } catch (_: Exception) {
+-                    false
+-                }
+-            }
+-        }
+-    }
+-
+-    // Helper function to handle the save button click
+-    private fun handleSaveButtonClick(input: AutoCompleteTV?) {
+-        LAMPA_URL = input?.text.toString()
+-        if (isValidUrl(LAMPA_URL)) {
+-            Log.d(TAG, "URL '$LAMPA_URL' is valid")
+-            if (appUrl != LAMPA_URL) {
+-                appUrl = LAMPA_URL
+-                addUrlHistory(LAMPA_URL)
+-                browser?.loadUrl(LAMPA_URL)
+-                App.toast(R.string.change_url_press_back)
+-            } else {
+-                browser?.loadUrl(LAMPA_URL) // Reload current URL
+-            }
+-        } else {
+-            Log.d(TAG, "URL '$LAMPA_URL' is invalid")
+-            App.toast(R.string.invalid_url)
+-            showUrlInputDialog()
+-        }
+-        // hideSystemUI()
+-    }
+-
+-    // Helper function to handle the cancel button click
+-    private fun handleCancelButtonClick(dialog: DialogInterface) {
+-        dialog.cancel()
+-        if (LAMPA_URL.isEmpty() && appUrl.isEmpty()) {
+-            appExit()
+-        } else {
+-            LAMPA_URL = appUrl
+-            // hideSystemUI()
+-        }
+-    }
+-
+-    private fun addProgressIndicatorToDialog(dialog: AlertDialog) {
+-        // Access the dialog's root view
+-        val rootView = dialog.window?.decorView?.findViewById<ViewGroup>(android.R.id.content)
+-        // Create a LinearProgressIndicator
+-        progressIndicator = LinearProgressIndicator(this).apply {
+-            layoutParams = LinearLayout.LayoutParams(
+-                LinearLayout.LayoutParams.MATCH_PARENT,
+-                LinearLayout.LayoutParams.WRAP_CONTENT
+-            )
+-            isIndeterminate = true // Set to indeterminate mode
+-            trackCornerRadius = dp2px(dialog.context, 2.0F)
+-            trackThickness = dp2px(dialog.context, 4.0F)
+-            visibility = LinearProgressIndicator.VISIBLE // Make it visible by default
+-        }
+-        // Add the progress indicator to the dialog's layout
+-        if (rootView is LinearLayout) {
+-            // rootView.addView(progressIndicator) // Add at the bottom
+-            rootView.addView(progressIndicator, 0) // Add at the top of the layout
+-        } else {
+-            // If the root view is not a LinearLayout, wrap it in a new LinearLayout
+-            val newLayout = LinearLayout(this).apply {
+-                orientation = LinearLayout.VERTICAL
+-                layoutParams = ViewGroup.LayoutParams(
+-                    ViewGroup.LayoutParams.MATCH_PARENT,
+-                    ViewGroup.LayoutParams.WRAP_CONTENT
+-                )
+-            }
+-            // Remove the rootView from its current parent (if it has one)
+-            (rootView?.parent as? ViewGroup)?.removeView(rootView)
+-            // Add the progress indicator and the existing rootView to the new layout
+-            newLayout.addView(progressIndicator) // Add to top
+-            newLayout.addView(rootView)
+-            // Set the new layout as the dialog's content view
+-            dialog.window?.setContentView(newLayout)
+-        }
+-    }
+-
+-    // Function to control the visibility of the progress indicator
+-    private fun setProgressIndicatorVisibility(isVisible: Boolean) {
+-        if (::progressIndicator.isInitialized) {
+-            progressIndicator.visibility =
+-                if (isVisible) LinearProgressIndicator.VISIBLE else LinearProgressIndicator.GONE
+-        }
+-    }
+-
+-    private fun handleMigrateButtonClick(dialog: AlertDialog) {
+-        // Add a LinearProgressIndicator to the dialog
+-        addProgressIndicatorToDialog(dialog)
+-        // Show the migrate progress
+-        setProgressIndicatorVisibility(true)
+-        lifecycleScope.launch {
+-            dumpStorage { callback ->
+-                setProgressIndicatorVisibility(false) // Hide the progress indicator
+-                if (callback.contains(JS_SUCCESS, true)) { // .trim().removeSurrounding("\"")
+-                    Log.d(TAG, "handleMigrateButtonClick: dumpStorage completed - $callback")
+-                    this@MainActivity.migrate = true
+-                    val input = dialog.findViewById<AutoCompleteTV>(R.id.etLampaUrl)
+-                    handleSaveButtonClick(input)
+-                    dialog.dismiss()
+-                } else {
+-                    Log.e(TAG, "handleMigrateButtonClick: dumpStorage failed - $callback")
+-                    // try use backup on Error
+-                    if (loadFromBackup(Prefs.STORAGE_PREFERENCES)) {
+-                        Log.d(TAG, "handleMigrateButtonClick: do migrate from backup")
+-                        this@MainActivity.migrate = true
+-                        val input = dialog.findViewById<AutoCompleteTV>(R.id.etLampaUrl)
+-                        handleSaveButtonClick(input)
+-                        dialog.dismiss()
+-                    } else App.toast(R.string.settings_migrate_fail)
+-                }
+-            }
+-        }
+-    }
+-
+-    // Helper function to validate URLs
+-    private fun isValidUrl(url: String): Boolean {
+-        return URL_PATTERN.matcher(url).matches()
++        android.widget.Toast.makeText(this, msg.ifEmpty { "Ошибка загрузки Lampa Clean" }, android.widget.Toast.LENGTH_LONG).show()
+     }
+ 
+     fun appExit() {
+diff --git a/app/src/main/java/top/rootu/lampa/browser/SysView.kt b/app/src/main/java/top/rootu/lampa/browser/SysView.kt
+index 26d4056..f82a234 100644
+--- a/app/src/main/java/top/rootu/lampa/browser/SysView.kt
++++ b/app/src/main/java/top/rootu/lampa/browser/SysView.kt
+@@ -15,6 +15,8 @@ import android.webkit.JsResult
+ import android.webkit.SslErrorHandler
+ import android.webkit.WebChromeClient
+ import android.webkit.WebResourceRequest
++import android.webkit.WebResourceResponse
++import androidx.webkit.WebViewAssetLoader
+ import android.webkit.WebSettings
+ import android.webkit.WebView
+ import android.webkit.WebView.setWebContentsDebuggingEnabled
+@@ -78,7 +80,27 @@ class SysView(override val mainActivity: MainActivity, override val viewResId: I
+             settings?.mediaPlaybackRequiresUserGesture = false
+         }
+ 
++        val loader = WebViewAssetLoader.Builder()
++            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(mainActivity))
++            .build()
+         browser?.webViewClient = object : WebViewClientCompat() {
++            private fun local(uri: Uri): WebResourceResponse? {
++                if (!uri.host.equals(WebViewAssetLoader.DEFAULT_DOMAIN, true)) return null
++                if (uri.scheme == "https" && uri.path?.startsWith("/assets/lampa/") == true &&
++                    ".." !in uri.pathSegments) {
++                    val response = loader.shouldInterceptRequest(uri)
++                    if (response?.data != null) {
++                        if (uri.path?.endsWith(".wasm") == true) response.mimeType = "application/wasm"
++                        return response
++                    }
++                }
++                return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
++                    emptyMap(), "".byteInputStream())
++            }
++
++            override fun shouldInterceptRequest(view: WebView, url: String) = local(Uri.parse(url))
++            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = local(request.url)
++
+             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                 super.onPageStarted(view, url, favicon)
+             }
+@@ -127,7 +149,7 @@ class SysView(override val mainActivity: MainActivity, override val viewResId: I
+                         return true
+                     }
+                 }
+-                return false // Load the URL in the WebView for other links
++                return url?.substringBefore('#')?.substringBefore('?') != MainActivity.LAMPA_URL
+                 // this will fail for non-http(s) links like lampa:// intent:// etc
+                 //return super.shouldOverrideUrlLoading(view, url)
+             }
+@@ -173,7 +195,7 @@ class SysView(override val mainActivity: MainActivity, override val viewResId: I
+                     }
+                     return true
+                 }
+-                return false // Load the URL in the WebView for other links
++                return url?.substringBefore('#')?.substringBefore('?') != MainActivity.LAMPA_URL
+                 // this will fail for non-http(s) links like lampa:// intent:// etc
+                 //return super.shouldOverrideUrlLoading(view, request)
+             }
+@@ -309,8 +331,8 @@ class SysView(override val mainActivity: MainActivity, override val viewResId: I
+                 handler: SslErrorHandler?,
+                 error: SslError?
+             ) {
+-                debugLog("Ignore SSL error: $error")
+-                handler?.proceed() // Ignore SSL certificate errors
++                debugLog("Reject SSL error: $error")
++                handler?.cancel()
+             }
+         }
+ 
+diff --git a/app/src/main/java/top/rootu/lampa/helpers/AdId.kt b/app/src/main/java/top/rootu/lampa/helpers/AdId.kt
+deleted file mode 100644
+index 6576ec1..0000000
+--- a/app/src/main/java/top/rootu/lampa/helpers/AdId.kt
++++ /dev/null
+@@ -1,37 +0,0 @@
+-package top.rootu.lampa.helpers
+-
+-import android.content.Context
+-import com.google.android.gms.ads.identifier.AdvertisingIdClient
+-import top.rootu.lampa.helpers.Helpers.debugLog
+-
+-/**
+- * Google Advertising ID (GAID) for the `{GUID}` / IFA macro in Lampa VAST tags.
+- *
+- * Empty string means "no GAID": no Google Play services, ad tracking limited
+- * (opt-out of ad personalization) or the ID was deleted (Android 12+ returns zeros).
+- * Lampa then falls back to its own `vast_device_guid`.
+- *
+- * The lookup is blocking, so [load] must be called off the main thread.
+- * It is re-read on every app start, so a reset / opt-out is picked up after a restart.
+- */
+-object AdId {
+-    private const val TAG = "AdId"
+-
+-    @Volatile
+-    var gaid: String = ""
+-        private set
+-
+-    fun load(ctx: Context) {
+-        gaid = try {
+-            val info = AdvertisingIdClient.getAdvertisingIdInfo(ctx.applicationContext)
+-            val id = info.id
+-            // limited ad tracking, zeros (Android 12+ after ID deletion) or empty - no GAID
+-            if (id.isNullOrEmpty() || info.isLimitAdTrackingEnabled || id.startsWith("00000000")) "" else id
+-        } catch (e: Throwable) {
+-            // no Google services (many TVs and boxes) or any other failure
+-            debugLog(TAG, "GAID unavailable: $e")
+-            ""
+-        }
+-        debugLog(TAG, "GAID ${if (gaid.isEmpty()) "not available" else "loaded"}")
+-    }
+-}
+diff --git a/app/src/main/java/top/rootu/lampa/helpers/Prefs.kt b/app/src/main/java/top/rootu/lampa/helpers/Prefs.kt
+index 377d0bb..4c73c71 100644
+--- a/app/src/main/java/top/rootu/lampa/helpers/Prefs.kt
++++ b/app/src/main/java/top/rootu/lampa/helpers/Prefs.kt
+@@ -65,9 +65,7 @@ object Prefs {
+         get() = PreferenceManager.getDefaultSharedPreferences(this)
+ 
+     // Extension properties for app settings
+-    var Context.appUrl: String
+-        get() = appPrefs.getString(APP_URL, BuildConfig.defaultAppUrl) ?: ""
+-        set(url) = appPrefs.edit { putString(APP_URL, url) }
++    val Context.appUrl: String get() = "https://appassets.androidplatform.net/assets/lampa/index.html"
+ 
+     var Context.appPlayer: String?
+         get() = appPrefs.getString(APP_PLAYER, "")
+diff --git a/app/src/main/java/top/rootu/lampa/search/SearchProvider.kt b/app/src/main/java/top/rootu/lampa/search/SearchProvider.kt
+index 80c2ff6..c6a7205 100644
+--- a/app/src/main/java/top/rootu/lampa/search/SearchProvider.kt
++++ b/app/src/main/java/top/rootu/lampa/search/SearchProvider.kt
+@@ -95,7 +95,7 @@ class SearchProvider : ContentProvider() {
+     }
+ 
+     companion object {
+-        private const val AUTHORITY = "top.rootu.lampa.atvsearch"
++        private const val AUTHORITY = "io.github.okurilo.lampaclean.atvsearch"
+         private const val SEARCH_SUGGEST = 1
+ 
+         val queryProjection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+diff --git a/app/src/main/res/drawable-nodpi/clean_banner.png b/app/src/main/res/drawable-nodpi/clean_banner.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..90c5b8055fdf026ff1b295db4c657fe4f82b7cd5
+GIT binary patch
+literal 8323
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/app/src/main/res/drawable-nodpi/clean_icon.png b/app/src/main/res/drawable-nodpi/clean_icon.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..e70f6b5d96a8e938d7684694cb0d05f6811dd1df
+GIT binary patch
+literal 4377
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index bec08a3..5dbb2d4 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+-    <string name="app_name" translatable="false">LAMPA</string>
+-    <string name="provider_auth" translatable="false">top.rootu.lampa</string>
++    <string name="app_name" translatable="false">Lampa Clean</string>
++    <string name="provider_auth" translatable="false">io.github.okurilo.lampaclean</string>
+     <string name="no_activity_found">There is no application to open this type of link.</string>
+     <string name="no_player_activity_found">No matching multimedia player found. Please, install player from Google Play Store or any other source. We recommend Just Player, Vimu Media Player, VLC.</string>
+     <string name="keep_connection_channel">Background connection</string>
+diff --git a/app/src/main/res/xml/searchable.xml b/app/src/main/res/xml/searchable.xml
+index 8937824..3ac12a8 100644
+--- a/app/src/main/res/xml/searchable.xml
++++ b/app/src/main/res/xml/searchable.xml
+@@ -5,9 +5,9 @@
+     android:label="@string/search_label"
+     android:icon="@drawable/lampa_icon"
+     android:searchSettingsDescription="@string/app_name"
+-    android:searchSuggestAuthority="top.rootu.lampa.atvsearch"
++    android:searchSuggestAuthority="io.github.okurilo.lampaclean.atvsearch"
+     android:searchSuggestIntentAction="android.intent.action.VIEW"
+-    android:searchSuggestIntentData="content://top.rootu.lampa.atvsearch/video"
++    android:searchSuggestIntentData="content://io.github.okurilo.lampaclean.atvsearch/video"
+     android:queryAfterZeroResults="true"
+     android:searchSuggestPath="search"
+ 

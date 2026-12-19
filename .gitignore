@@ -1,0 +1,8 @@
+/android/
+/frontend/
+/.cache/
+/out/
+*.jks
+*.keystore
+*.apk
+local.properties
