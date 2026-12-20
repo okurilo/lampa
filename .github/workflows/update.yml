@@ -2,7 +2,7 @@ name: Lampa Clean Update
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: lampa-clean-update
   cancel-in-progress: false
@@ -36,11 +36,7 @@ jobs:
         run: bash scripts/sign-update.sh
       - name: Verify final APK
         run: bash scripts/verify.sh
-      - name: Private download
-        if: github.event.repository.private
-        uses: actions/upload-artifact@v4
-        with:
-          name: Lampa-Clean-MiBox
-          path: out/Lampa-Clean-MiBox.apk
-          if-no-files-found: error
-          retention-days: 7
+      - name: Save verified APK as an unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/draft-release.sh
