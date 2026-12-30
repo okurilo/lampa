@@ -1,6 +1,11 @@
 name: Lampa Clean Update
 on:
   workflow_dispatch:
+    inputs:
+      use_ubuntu_22:
+        description: Use Ubuntu 22.04 if Ubuntu 24.04 runners are unavailable
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -9,7 +14,7 @@ concurrency:
 jobs:
   update:
     if: github.repository == 'okurilo/lampa' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.use_ubuntu_22 && 'ubuntu-22.04' || 'ubuntu-24.04' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
